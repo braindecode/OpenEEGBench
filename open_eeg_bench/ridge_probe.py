@@ -60,7 +60,11 @@ def _balanced_class_weights(
 
 
 def _make_projection_matrix(
-    n_features: int, n_components: int, seed: int, device: str, dtype: torch.dtype
+    n_features: int,
+    n_components: int,
+    seed: int | None,
+    device: str | torch.device,
+    dtype: torch.dtype,
 ) -> torch.Tensor:
     """Return a (n_components, n_features) Gaussian random projection matrix.
 
