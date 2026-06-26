@@ -11,11 +11,7 @@ from open_eeg_bench.default_configs.datasets import ALL_DATASETS
 
 @pytest.fixture
 def classif_data():
-    """Synthetic linearly separable data for classification.
-
-    D is chosen > 100 so that the ``max_features=100`` parametrization
-    actually triggers a random projection in tests that exercise it.
-    """
+    """Synthetic linearly separable data for classification."""
     torch.manual_seed(0)
     rng = np.random.default_rng(0)
     N, D, C = 500, 200, 3
@@ -38,27 +34,21 @@ def _loader(X, y, batch_size=32):
     return DataLoader(ds, batch_size=batch_size, shuffle=False)
 
 
-@pytest.mark.parametrize("max_features", [None, 100])
-def test_fit_streaming_ridge_matches_sklearn_classification(classif_data, max_features):
-    """Streaming ridge predictions match a sklearn pipeline on the same X.
+def test_fit_streaming_ridge_matches_sklearn_classification(classif_data):
+    """Streaming ridge predictions match a sklearn StandardScaler + Ridge pipeline.
 
-    The reference is ``[GaussianRandomProjection?] → StandardScaler → Ridge``:
-    when ``max_features`` is set, the sklearn pipeline projects using the same
-    ``random_state`` as our ``projection_seed``. Identical seeds must yield
-    identical projection matrices — so fitting on raw X_tr on both sides and
-    predicting on raw X_tr must match end-to-end.
+    Random projection is no longer the probe's concern (it moved into the head),
+    so this compares the bare ridge solve against sklearn on the raw features.
     """
     from sklearn.linear_model import Ridge
     from sklearn.preprocessing import StandardScaler
     from sklearn.pipeline import make_pipeline
-    from sklearn.random_projection import GaussianRandomProjection
     from open_eeg_bench.ridge_probe import _fit_streaming_ridge
 
     X_tr, y_tr = classif_data["train"]
     X_val, y_val = classif_data["val"]
     C = classif_data["C"]
     lam = 1.0
-    projection_seed = 0
 
     out = _fit_streaming_ridge(
         model=nn.Identity(),
@@ -67,34 +57,16 @@ def test_fit_streaming_ridge_matches_sklearn_classification(classif_data, max_fe
         n_classes=C,
         lambdas=[lam],
         device="cpu",
-        max_features=max_features,
-        projection_seed=projection_seed,
         class_weight=None,  # sklearn Ridge has no class_weight; disable to compare 1-to-1
     )
 
-    if max_features is not None:
-        # make sure the test is actually testing the projection logic
-        assert max_features < classif_data["D"]
-
-    # sklearn reference pipeline: same projection (if any) + standardize + ridge.
-    steps = []
-    if max_features is not None:
-        steps.append(
-            GaussianRandomProjection(
-                n_components=max_features, random_state=projection_seed
-            )
-        )
-    steps.extend([StandardScaler(), Ridge(alpha=lam, fit_intercept=True)])
-    ref = make_pipeline(*steps)
+    ref = make_pipeline(StandardScaler(), Ridge(alpha=lam, fit_intercept=True))
     Y_oh = np.eye(C)[y_tr]
     ref.fit(X_tr, Y_oh)
 
-    # Apply our stored projection (if any) then our ridge weights.
     W = out["W"].cpu().numpy()
     b = out["bias"].cpu().numpy()
-    P = out["projection"]
-    X_proj = X_tr if P is None else X_tr @ P.cpu().numpy().T
-    pred_ours = X_proj @ W + b
+    pred_ours = X_tr @ W + b
     pred_ref = ref.predict(X_tr)
     np.testing.assert_allclose(pred_ours, pred_ref, atol=1e-4)
 
@@ -366,168 +338,88 @@ def test_learner_fit_predict_regression(regression_data):
     assert preds.shape == (len(X_te), 1) or preds.shape == (len(X_te),)
 
 
-def test_max_features_noop_when_D_small(classif_data):
-    """max_features >= D → no projection, result identical to unset."""
-    from open_eeg_bench.ridge_probe import _fit_streaming_ridge
-
-    X_tr, y_tr = classif_data["train"]
-    X_val, y_val = classif_data["val"]
-    C, D = classif_data["C"], classif_data["D"]
-
-    out_ref = _fit_streaming_ridge(
-        model=nn.Identity(),
-        train_loader=_loader(X_tr, y_tr),
-        val_loader=_loader(X_val, y_val),
-        n_classes=C,
-        lambdas=[1.0],
-        device="cpu",
-    )
-    out = _fit_streaming_ridge(
-        model=nn.Identity(),
-        train_loader=_loader(X_tr, y_tr),
-        val_loader=_loader(X_val, y_val),
-        n_classes=C,
-        lambdas=[1.0],
-        device="cpu",
-        max_features=D + 10,  # larger than D → projection skipped
-    )
-    assert out["projection"] is None
-    assert out_ref["projection"] is None
-    torch.testing.assert_close(out["W"], out_ref["W"])
-    torch.testing.assert_close(out["bias"], out_ref["bias"])
-
-
-def test_max_features_activates_and_reduces_dim(classif_data):
-    """max_features < D → projection built, n_features matches target."""
-    from open_eeg_bench.ridge_probe import _fit_streaming_ridge
-
-    X_tr, y_tr = classif_data["train"]
-    X_val, y_val = classif_data["val"]
-    C, D = classif_data["C"], classif_data["D"]
-    k = 8  # D=20 → project to 8
-
-    out = _fit_streaming_ridge(
-        model=nn.Identity(),
-        train_loader=_loader(X_tr, y_tr),
-        val_loader=_loader(X_val, y_val),
-        n_classes=C,
-        lambdas=[1.0],
-        device="cpu",
-        max_features=k,
-    )
-    P = out["projection"]
-    assert P is not None
-    assert P.shape == (k, D)
-    assert out["n_features"] == k
-    # W is in projected space
-    assert out["W"].shape == (k, C)
-    # Still classifies above chance on separable synthetic data
-    Y_oh = np.eye(C)[y_tr]
-    X64 = torch.from_numpy(X_tr).double()
-    pred = (X64 @ P.T @ out["W"] + out["bias"]).numpy()
-    acc = (pred.argmax(axis=1) == y_tr).mean()
-    assert acc > 1.0 / C
-
-
-def test_max_features_deterministic_across_seeds(classif_data):
-    """Same projection_seed ⇒ same weights; different seed ⇒ different weights."""
-    from open_eeg_bench.ridge_probe import _fit_streaming_ridge
-
-    X_tr, y_tr = classif_data["train"]
-    X_val, y_val = classif_data["val"]
-    C = classif_data["C"]
-    kwargs = dict(
-        model=nn.Identity(),
-        train_loader=_loader(X_tr, y_tr),
-        val_loader=_loader(X_val, y_val),
-        n_classes=C,
-        lambdas=[1.0],
-        device="cpu",
-        max_features=8,
-    )
-    out_a = _fit_streaming_ridge(**kwargs, projection_seed=0)
-    out_b = _fit_streaming_ridge(**kwargs, projection_seed=0)
-    out_c = _fit_streaming_ridge(**kwargs, projection_seed=42)
-
-    torch.testing.assert_close(out_a["projection"], out_b["projection"])
-    torch.testing.assert_close(out_a["W"], out_b["W"])
-    assert not torch.allclose(out_a["projection"], out_c["projection"])
-    assert not torch.allclose(out_a["W"], out_c["W"])
-
-
-def test_experiment_seed_drives_projection(classif_data):
-    """Experiment.seed flows through Training.build_learner into the projection matrix."""
-    from open_eeg_bench.ridge_probe import StreamingRidgeProbeLearner
-    from open_eeg_bench.training import RidgeProbingTraining
-
-    X_tr, y_tr = classif_data["train"]
-    X_val, y_val = classif_data["val"]
-    C = classif_data["C"]
-    D = classif_data["D"]
-
-    train_set = TensorDataset(torch.from_numpy(X_tr), torch.from_numpy(y_tr))
-    val_set = TensorDataset(torch.from_numpy(X_val), torch.from_numpy(y_val))
-    training_cfg = RidgeProbingTraining(
-        batch_size=32, num_workers=0, device="cpu", max_features=50,
-    )
-
-    def fit_with_seed(seed: int) -> StreamingRidgeProbeLearner:
-        learner = training_cfg.build_learner(
-            model=nn.Identity(),
-            callbacks=[],
-            n_classes=C,
-            val_set=val_set,
-            verbose=0,
-            seed=seed,
-        )
-        learner.fit(train_set, y=None)
-        return learner
-
-    learner_a = fit_with_seed(0)
-    learner_b = fit_with_seed(0)
-    learner_c = fit_with_seed(42)
-
-    P_a = learner_a._result["projection"]
-    P_b = learner_b._result["projection"]
-    P_c = learner_c._result["projection"]
-    assert P_a is not None and P_a.shape == (50, D)
-    # Same seed -> same matrix; different seed -> different matrix
-    torch.testing.assert_close(P_a, P_b)
-    assert not torch.allclose(P_a, P_c)
-    # Predictions differ too (matrices differ non-trivially)
-    assert not torch.allclose(learner_a._result["W"], learner_c._result["W"])
-
-
-def test_learner_max_features_predict(classif_data):
-    """Learner applies projection consistently at predict time."""
+def test_ridge_probe_consumes_flatten_head_projection(classif_data):
+    """Integration: FlattenHead(max_features=k) caps the features upstream and
+    the ridge probe fits on the k projected dims (lazy buffer materializes
+    during accumulation). Replaces the old probe-level max_features tests."""
+    from open_eeg_bench.head import FlattenHead
     from open_eeg_bench.ridge_probe import StreamingRidgeProbeLearner
 
     X_tr, y_tr = classif_data["train"]
     X_val, y_val = classif_data["val"]
     X_te, y_te = classif_data["test"]
-    C = classif_data["C"]
+    C, D = classif_data["C"], classif_data["D"]
+    k = 64  # < D=200 → projection actually reduces
 
-    train_set = TensorDataset(torch.from_numpy(X_tr), torch.from_numpy(y_tr))
+    class _Wrap(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.head = nn.Identity()
+
+        def forward(self, x):
+            return self.head(x)
+
+    model = _Wrap()
+    FlattenHead(max_features=k).apply(model, n_outputs=C, head_module_name="head", seed=0)
+
     val_set = TensorDataset(torch.from_numpy(X_val), torch.from_numpy(y_val))
+    train_set = TensorDataset(torch.from_numpy(X_tr), torch.from_numpy(y_tr))
     test_set = TensorDataset(torch.from_numpy(X_te), torch.from_numpy(y_te))
 
     learner = StreamingRidgeProbeLearner(
-        feature_extractor=nn.Identity(),
+        feature_extractor=model,
         n_classes=C,
         batch_size=32,
         num_workers=0,
         device="cpu",
         lambdas=[1e-2, 1.0, 1e2],
         val_set=val_set,
-        max_features=10,
-        projection_seed=0,
     )
     learner.fit(train_set, y=None)
-    assert learner._result["projection"] is not None
+    assert learner._result["n_features"] == k  # ridge saw projected dims
+    assert "projection" not in learner._result  # probe no longer owns projection
     preds = learner.predict(test_set)
     assert preds.shape == (len(X_te),)
-    # Above chance on synthetic separable data
-    assert (preds == y_te).mean() > 1.0 / C
+    assert (preds == y_te).mean() > 1.0 / C  # above chance
+
+
+def test_ridge_probe_flatten_head_passthrough_matches_baseline(classif_data):
+    """FlattenHead(max_features >= D) is an identity passthrough: the ridge fit is
+    identical to having no projection at all. Replaces the deleted probe-level
+    test_max_features_noop_when_D_small."""
+    from open_eeg_bench.head import FlattenHead
+    from open_eeg_bench.ridge_probe import _fit_streaming_ridge
+
+    X_tr, y_tr = classif_data["train"]
+    X_val, y_val = classif_data["val"]
+    C, D = classif_data["C"], classif_data["D"]
+
+    class _Wrap(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.head = nn.Identity()
+
+        def forward(self, x):
+            return self.head(x)
+
+    model = _Wrap()
+    FlattenHead(max_features=D + 10).apply(  # cap above D → passthrough
+        model, n_outputs=C, head_module_name="head", seed=0
+    )
+
+    common = dict(
+        train_loader=_loader(X_tr, y_tr),
+        val_loader=_loader(X_val, y_val),
+        n_classes=C,
+        lambdas=[1.0],
+        device="cpu",
+    )
+    out_proj = _fit_streaming_ridge(model=model, **common)
+    out_ref = _fit_streaming_ridge(model=nn.Identity(), **common)
+
+    assert out_proj["n_features"] == D  # passthrough kept the full dimension
+    torch.testing.assert_close(out_proj["W"], out_ref["W"])
+    torch.testing.assert_close(out_proj["bias"], out_ref["bias"])
 
 
 @pytest.mark.slow

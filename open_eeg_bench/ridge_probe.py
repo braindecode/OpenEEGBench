@@ -59,27 +59,6 @@ def _balanced_class_weights(
     return counts.sum() / (n_classes * counts.clamp(min=1.0))
 
 
-def _make_projection_matrix(
-    n_features: int,
-    n_components: int,
-    seed: int | None,
-    device: str | torch.device,
-    dtype: torch.dtype,
-) -> torch.Tensor:
-    """Return a (n_components, n_features) Gaussian random projection matrix.
-
-    Uses sklearn's ``GaussianRandomProjection._make_random_matrix`` directly so
-    that scaling matches scikit-learn exactly (entries ~ N(0, 1/n_components)).
-    The private method is called on purpose: ``fit`` requires a numpy array of
-    real data, which we don't have at this stage (only the feature dimension).
-    """
-    from sklearn.random_projection import GaussianRandomProjection
-
-    rp = GaussianRandomProjection(n_components=n_components, random_state=seed)
-    P = rp._make_random_matrix(n_components, n_features)
-    return torch.from_numpy(np.asarray(P)).to(device=device, dtype=dtype)
-
-
 def _fit_streaming_ridge(
     model: "nn.Module",
     train_loader: "DataLoader",
@@ -87,16 +66,14 @@ def _fit_streaming_ridge(
     n_classes: int | None,
     lambdas: list[float] | None,
     device: str,
-    max_features: int | None = None,
-    projection_seed: int = 0,
     class_weight: str | None = "balanced",
     dtype: str = "float64",
 ) -> dict:
     """Fit streaming ridge probe, select λ on val, return weights + diagnostics.
 
-    If ``max_features`` is set and the backbone emits more features than that,
-    features are projected down to ``max_features`` dimensions via a Gaussian
-    random projection (seeded by ``projection_seed``) before accumulation.
+    Features are consumed as produced by ``model`` — any dimensionality
+    reduction (e.g. a random projection) is the model/head's responsibility,
+    applied upstream during the forward pass.
 
     ``class_weight`` controls per-sample weighting in the weighted-least-squares
     fit. Only meaningful when ``n_classes`` is set (classification); silently
@@ -114,8 +91,7 @@ def _fit_streaming_ridge(
     float64.
 
     Returns dict with keys: W (D,C), bias (C,), best_lambda (float),
-    val_scores (dict λ→score), lambdas (list[float]), n_classes, n_features D
-    (after projection if applied), projection (torch.Tensor | None).
+    val_scores (dict λ→score), lambdas (list[float]), n_classes, n_features D.
     """
     model.eval()
     model.to(device)
@@ -132,27 +108,12 @@ def _fit_streaming_ridge(
 
     # ----- Pass 1: accumulate (optionally weighted) sufficient statistics on train -----
     A = B = s_h = s_h2 = s_y = None
-    projection = None  # (k, D_orig); lazily built once D_orig is known
     N = 0.0  # sum of sample weights (== n_samples when unweighted)
     with torch.no_grad():
         for batch in train_loader:
             x, y = batch[0], batch[1]
             h = model(x.to(device))
             h_acc = h.to(dtype=torch_dtype)
-            if (
-                projection is None
-                and max_features is not None
-                and h_acc.shape[1] > max_features
-            ):
-                projection = _make_projection_matrix(
-                    n_features=h_acc.shape[1],
-                    n_components=max_features,
-                    seed=projection_seed,
-                    device=device,
-                    dtype=torch_dtype,
-                )
-            if projection is not None:
-                h_acc = h_acc @ projection.T  # (B, k)
             y_dev = y.to(device)
             y_enc = _encode_targets(y_dev, n_classes)
             y_acc = y_enc.to(dtype=torch_dtype)
@@ -245,7 +206,6 @@ def _fit_streaming_ridge(
         n_classes=n_classes,
         y_bar_train=y_bar,
         device=device,
-        projection=projection,
         dtype=torch_dtype,
     )  # tensor of shape (K,)
 
@@ -273,7 +233,6 @@ def _fit_streaming_ridge(
         "lambdas": lambdas,
         "n_classes": n_classes,
         "n_features": D,
-        "projection": projection,
     }
 
 
@@ -286,7 +245,6 @@ def _streaming_val_scores(
     y_bar_train: torch.Tensor,
     device: str,
     dtype: torch.dtype,
-    projection: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Accumulate per-λ metric streaming on val. Returns (K,) scores (higher=better).
 
@@ -304,8 +262,6 @@ def _streaming_val_scores(
             for batch in val_loader:
                 x, y = batch[0], batch[1]
                 h = model(x.to(device)).to(dtype=dtype)
-                if projection is not None:
-                    h = h @ projection.T
                 y_enc = _encode_targets(y.to(device), n_classes).to(dtype=dtype)
                 preds = torch.einsum("kdc,bd->kbc", Ws, h) + biases.unsqueeze(1)
                 res = preds - y_enc.unsqueeze(0)
@@ -319,8 +275,6 @@ def _streaming_val_scores(
         for batch in val_loader:
             x, y = batch[0], batch[1]
             h = model(x.to(device)).to(dtype=dtype)
-            if projection is not None:
-                h = h @ projection.T
             y_true = y.to(device).long()
             preds = torch.einsum("kdc,bd->kbc", Ws, h) + biases.unsqueeze(1)
             y_pred = preds.argmax(dim=2)  # (K, B)
@@ -356,8 +310,6 @@ class StreamingRidgeProbeLearner:
         device: str,
         lambdas: list[float] | None,
         val_set,
-        max_features: int | None = None,
-        projection_seed: int = 0,
         class_weight: str | None = "balanced",
         dtype: str = "float64",
         verbose: int = 1,
@@ -369,8 +321,6 @@ class StreamingRidgeProbeLearner:
         self.device = device
         self.lambdas = lambdas
         self.val_set = val_set
-        self.max_features = max_features
-        self.projection_seed = projection_seed
         self.class_weight = class_weight
         self.dtype = dtype
         self.verbose = verbose
@@ -404,8 +354,6 @@ class StreamingRidgeProbeLearner:
             n_classes=self.n_classes_,
             lambdas=self.lambdas,
             device=self.device,
-            max_features=self.max_features,
-            projection_seed=self.projection_seed,
             class_weight=self.class_weight,
             dtype=self.dtype,
         )
@@ -429,7 +377,6 @@ class StreamingRidgeProbeLearner:
 
         W = self._result["W"]  # (D, C)
         bias = self._result["bias"]  # (C,)
-        projection = self._result.get("projection")  # (k, D_orig) or None
         torch_dtype = _resolve_dtype(self.dtype)
         loader = DataLoader(
             test_set,
@@ -446,8 +393,6 @@ class StreamingRidgeProbeLearner:
             for batch in loader:
                 x = batch[0] if isinstance(batch, (list, tuple)) else batch
                 h = self.model_(x.to(self.device)).to(dtype=torch_dtype)
-                if projection is not None:
-                    h = h @ projection.T
                 y_hat = h @ W + bias  # (B, C)
                 outs.append(y_hat.cpu().numpy())
         preds = np.concatenate(outs, axis=0)

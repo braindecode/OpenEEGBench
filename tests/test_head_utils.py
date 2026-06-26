@@ -1,7 +1,6 @@
 """Tests for lazy random-projection head utilities."""
 
 import numpy as np
-import pytest
 import torch
 
 
@@ -36,16 +35,18 @@ def test_lazy_projection_matches_sklearn_gaussian():
     np.testing.assert_allclose(Xt.numpy(), Xt_ref)
 
 
-def test_warns_when_n_components_exceeds_n_features():
-    """Like sklearn, projecting up (n_components > n_features) warns rather than
-    silently producing a non-reducing projection."""
+def test_passthrough_when_n_components_geq_n_features():
+    """When n_components >= input dim, the projection is a no-op identity
+    passthrough — matching the ridge probe's old 'skip when D <= max_features'.
+    No dimensionality expansion, no random matrix."""
     from open_eeg_bench.head_utils import LazyGaussianRandomProjection
 
     proj = LazyGaussianRandomProjection(n_components=8, random_state=0)
-    X = torch.randn(4, 5)  # n_features=5 < n_components=8
-    with pytest.warns(match="higher than the number"):
-        out = proj(X)
-    assert out.shape == (4, 8)
+    X = torch.randn(4, 5)  # n_features=5 <= n_components=8 → passthrough
+    out = proj(X)
+    assert out.shape == (4, 5)  # dimension unchanged, NOT expanded to 8
+    torch.testing.assert_close(out, X)  # exact identity passthrough
+    assert not proj.has_uninitialized_params()
 
 
 def test_state_dict_roundtrip_into_fresh_module():
