@@ -72,6 +72,37 @@ class WandbConfig(_BaseCallbackConfig):
         return WandbLogger(wandb_run=wandb_run, save_model=False)
 
 
+def _aligned_target_eeg_regressor():
+    """Build an ``EEGRegressor`` subclass that aligns the target's trailing
+    dimension to the model output before computing the loss.
+
+    Windowed regression targets are scalar-per-sample, so the collated batch
+    target has shape ``(B,)`` while the regression model output is ``(B, 1)``.
+    The default ``MSELoss`` would otherwise *broadcast* ``(B, 1)`` against
+    ``(B,)`` to ``(B, B)`` and average over ``B**2`` pairwise differences
+    instead of the ``B`` element-wise ones — a silent, degenerate objective.
+    That broadcast loss equals the true element-wise MSE *plus*
+    ``2 * cov(pred, target)``, i.e. it actively penalises prediction/target
+    correlation, which wrecks regression training. See issue #42.
+
+    The subclass is built lazily so importing this module stays cheap (no
+    eager ``torch`` / ``braindecode`` import), consistent with the rest of the
+    package.
+    """
+    from braindecode import EEGRegressor
+    from skorch.utils import to_tensor
+
+    class _AlignedTargetEEGRegressor(EEGRegressor):
+        def get_loss(self, y_pred, y_true, *args, **kwargs):
+            y_true = to_tensor(y_true, device=self.device)
+            # Scalar regression target (B,) -> (B, 1) to match output (B, 1).
+            if y_pred.dim() == 2 and y_pred.size(1) == 1 and y_true.dim() == 1:
+                y_true = y_true.unsqueeze(1)
+            return super().get_loss(y_pred, y_true, *args, **kwargs)
+
+    return _AlignedTargetEEGRegressor
+
+
 class Training(BaseModel):
     """Training hyper-parameters and callback settings."""
 
@@ -154,7 +185,7 @@ class Training(BaseModel):
         # training configs share the same `build_learner` signature.
         from torch.optim import AdamW
         from skorch.helper import predefined_split
-        from braindecode import EEGClassifier, EEGRegressor
+        from braindecode import EEGClassifier
 
         is_regression = n_classes is None
         callbacks = list(callbacks)
@@ -174,9 +205,8 @@ class Training(BaseModel):
             iterator_valid__num_workers=self.num_workers,
         )
 
-        is_regression = n_classes is None
         if is_regression:
-            learner = EEGRegressor(**common_kwargs)
+            learner = _aligned_target_eeg_regressor()(**common_kwargs)
         else:
             classes = list(range(n_classes))
             learner = EEGClassifier(classes=classes, **common_kwargs)
