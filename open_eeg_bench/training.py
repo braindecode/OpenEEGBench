@@ -221,23 +221,13 @@ class RidgeProbingTraining(BaseModel):
     select regularization strength on val, predict on test. No gradient-based
     training, no callbacks.
 
-    Memory (peak, excluding backbone and per-batch activations)
-    -----------------------------------------------------------
-    When ``max_features`` caps the feature dimension at ``k``, peak memory
-    during the fit is dominated by:
-
-    * the projection matrix ``P`` of shape ``(k, D_orig)`` — roughly
-      ``8 · k · D_orig`` bytes (depends on the backbone; zero when
-      ``D_orig ≤ k``, no projection applied).
-    * a fixed cost of **~48 · k²** bytes independent of backbone and dataset,
-      from four persistent ``k×k`` float64 matrices (``X^T X``, centered cov,
-      correlation, eigenvectors) plus the LAPACK workspace of ``torch.linalg.eigh``.
-
-    Typical fixed-cost values (projection matrix not included):
-
-    * ``max_features = 1_000``  → ~50 MB
-    * ``max_features = 5_000``  → ~1.25 GB
-    * ``max_features = 25_000`` → ~30 GB
+    The feature dimension fed to the probe is capped by the head's
+    ``max_features`` (e.g. ``FlattenHead(max_features=k)``), which random-projects
+    the flattened features down to ``k`` upstream. Peak memory during the fit is
+    then dominated by a fixed cost of **~48 · k²** bytes (four persistent
+    ``k×k`` float64 matrices — ``X^T X``, centered cov, correlation,
+    eigenvectors — plus the LAPACK workspace of ``torch.linalg.eigh``): e.g.
+    ~50 MB at ``k = 1_000``, ~1.25 GB at ``k = 5_000``, ~30 GB at ``k = 25_000``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -248,14 +238,14 @@ class RidgeProbingTraining(BaseModel):
     num_workers: int = 0
     device: str = "cpu"
     lambdas: list[float] | None = None  # None → use the learner's default fixed log-spaced grid
-    max_features: int | None = 5000  # if set and D > max_features, Gaussian random-project to max_features
     class_weight: Literal["balanced"] | None = "balanced"  # "balanced" → sklearn-style per-class weights; None → unweighted
     dtype: Literal["float32", "float64"] = "float64"  # "float64" recommended for precision; use "float32" only if necessary (e.g. Apple MPS)
 
     def build_learner(self, model, callbacks, n_classes, val_set, verbose=1, seed: int = 0):
         from open_eeg_bench.ridge_probe import StreamingRidgeProbeLearner
 
-        # callbacks ignored — no epochs, no early stopping
+        # callbacks and seed ignored: no epochs/early stopping, and any random
+        # projection is seeded inside the head (head.apply(seed=...)) upstream.
         return StreamingRidgeProbeLearner(
             feature_extractor=model,
             n_classes=n_classes,
@@ -264,8 +254,6 @@ class RidgeProbingTraining(BaseModel):
             device=self.device,
             lambdas=self.lambdas,
             val_set=val_set,
-            max_features=self.max_features,
-            projection_seed=seed,
             class_weight=self.class_weight,
             dtype=self.dtype,
             verbose=verbose,

@@ -189,7 +189,9 @@ class Experiment(BaseModel):
         # ===============================================================
         # 3. Apply head
         # ===============================================================
-        self.head.apply(model, info["n_outputs"], backbone_obj.head_module_name)
+        self.head.apply(
+            model, info["n_outputs"], backbone_obj.head_module_name, seed=self.seed
+        )
 
         # ===============================================================
         # 3.1. Initialize lazy modules with a dummy forward pass
@@ -272,13 +274,21 @@ class Experiment(BaseModel):
 
     @staticmethod
     def _initialize_lazy_modules(model, info: dict) -> None:
-        """Run a dummy forward pass to materialize LazyLinear modules."""
+        """Run a dummy forward pass to materialize lazy modules.
+
+        Covers both lazy parameters (e.g. ``nn.LazyLinear``) and lazy buffers
+        (e.g. a head's ``LazyGaussianRandomProjection``), which a head may add
+        without any accompanying lazy parameter.
+        """
         import torch
         import torch.nn as nn
 
         has_lazy = any(
             isinstance(p, nn.parameter.UninitializedParameter)
             for p in model.parameters()
+        ) or any(
+            isinstance(b, nn.parameter.UninitializedBuffer)
+            for b in model.buffers()
         )
         if not has_lazy:
             return
