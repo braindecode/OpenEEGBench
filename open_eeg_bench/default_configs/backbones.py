@@ -98,7 +98,18 @@ def eegpt(**overrides) -> PretrainedBackbone:
     return PretrainedBackbone(**defaults)
 
 
+def axon(**overrides) -> PretrainedBackbone:
+    defaults = dict(
+        model_cls="open_eeg_bench.axon.ArenaAXON",
+        hub_repo="MannasAI/pratibha-axon",
+        peft_ff_modules=["in_proj", "out_proj"],
+    )
+    defaults.update(overrides)
+    return PretrainedBackbone(**defaults)
+
+
 ALL_BACKBONES = {
+    "axon": axon,
     "biot": biot,
     "labram": labram,
     "bendr": bendr,
