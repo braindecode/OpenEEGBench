@@ -24,7 +24,8 @@ def biot(**overrides) -> PretrainedBackbone:
 
 def labram(**overrides) -> PretrainedBackbone:
     defaults = dict(
-        model_cls="braindecode.models.InterpolatedLaBraM",
+        model_cls="braindecode.models.Labram",
+        model_kwargs={"channel_strategy": "spline"},
         # mlp.0 and mlp.2 are the two Linear layers inside the MLP block
         peft_ff_modules=["mlp.0", "mlp.2"],
         # temporal_embedding is an nn.Parameter trained for n_times=3000 only
@@ -39,7 +40,8 @@ def labram(**overrides) -> PretrainedBackbone:
 
 def bendr(**overrides) -> PretrainedBackbone:
     defaults = dict(
-        model_cls="braindecode.models.InterpolatedBENDR",
+        model_cls="braindecode.models.BENDR",
+        model_kwargs={"channel_strategy": "spline"},
         # linear1, linear2 are the FFN layers in TransformerEncoderLayer
         peft_ff_modules=["linear1", "linear2"],
         normalization=MinMaxScale(),
@@ -63,7 +65,8 @@ def cbramod(**overrides) -> PretrainedBackbone:
 
 def signal_jepa(**overrides) -> PretrainedBackbone:
     defaults = dict(
-        model_cls="braindecode.models.InterpolatedSignalJEPA",
+        model_cls="braindecode.models.SignalJEPA",
+        model_kwargs={"channel_strategy": "spline"},
         # linear1, linear2 are the FFN layers in TransformerEncoderLayer
         peft_ff_modules=["linear1", "linear2"],
         hub_repo="braindecode/signal-jepa",
@@ -86,10 +89,12 @@ def reve(**overrides) -> PretrainedBackbone:
 
 def eegpt(**overrides) -> PretrainedBackbone:
     defaults = dict(
-        # model_cls="braindecode.models.EEGPT",
-        # model_cls="braindecode.models.InterpolatedEEGPT",
-        model_cls="open_eeg_bench.backbone_utils.InterpolatedEEGPT",
-        model_kwargs={"chan_proj_type": "none", "n_chans_target": 19},
+        model_cls="braindecode.models.EEGPT",
+        model_kwargs={
+            "chan_proj_type": "none",
+            "n_chans_target": 19,
+            "channel_strategy": "spline",
+        },
         peft_ff_modules=["qkv", "fc1", "fc2"],
         normalization=WindowZScore(),
         hub_repo="braindecode/eegpt-pretrained",
