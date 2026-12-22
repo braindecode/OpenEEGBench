@@ -126,3 +126,44 @@ def test_scratch_backbone_with_full_finetune_accepted():
     )
     assert exp.backbone.kind == "scratch"
     assert exp.finetuning.kind == "full"
+
+
+# Four values of the features each backbone gives for the input below, computed with the
+# versions of uv.lock (braindecode 1.6.1.dev184162698, MNE 1.12.1, torch 2.11.0) and the
+# pinned weights.
+REFERENCE_FEATURES = {
+    "biot": (-2.351016, 1.511790, 0.998895, -1.160332),
+    "labram": (-7.508163, 3.852030, 2.971163, 4.950236),
+    "bendr": (0.102537, -0.172763, 0.088989, -0.172345),
+    "cbramod": (-0.017715, 0.053233, 0.046417, 0.058719),
+    "signal_jepa": (0.069437, -0.035745, -0.150302, -0.053636),
+    "reve": (0.191007, 1.748456, 0.807264, -0.368514),
+    "eegpt": (1.162539, 1.199063, 0.234064, 0.494743),
+}
+
+
+@pytest.mark.parametrize("factory", ALL_BACKBONES.values(), ids=lambda f: f.__name__)
+def test_backbone_features_do_not_change(factory, chs_info):
+    """New versions of braindecode, MNE or the weights must not change the results."""
+    backbone, model = _build(factory, chs_info)
+    # Random, as the checkpoints lack them: BIOT's channel tokens, LaBraM's temporal
+    # embedding.
+    trained = [*(backbone.training_required_parameters or [])]
+    trained += backbone.training_required_modules or []
+    for name, parameter in model.named_parameters():
+        if any(f"{name}.".startswith(f"{t}.") for t in trained):
+            torch.nn.init.zeros_(parameter)
+    model.final_layer = torch.nn.Identity()
+    x = torch.randn(
+        2, N_CHANS, N_TIMES, generator=torch.Generator().manual_seed(1)
+    )
+    with torch.no_grad():
+        features = model.eval()(x).flatten()
+    picks = features[torch.linspace(0, features.numel() - 1, 4).long()]
+    expected = torch.tensor(REFERENCE_FEATURES[factory.__name__])
+    torch.testing.assert_close(picks, expected, atol=1e-4, rtol=1e-3)
+
+
+@pytest.mark.parametrize("factory", ALL_BACKBONES.values(), ids=lambda f: f.__name__)
+def test_default_backbones_pin_their_weights(factory):
+    assert len(factory().hub_revision) == 40

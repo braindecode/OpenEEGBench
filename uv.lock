@@ -2105,6 +2105,7 @@ source = { editable = "." }
 dependencies = [
     { name = "braindecode", extra = ["hub"] },
     { name = "exca" },
+    { name = "mne" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "peft" },
@@ -2127,8 +2128,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "benchopt", marker = "extra == 'benchopt'", specifier = ">=1.9" },
-    { name = "braindecode", extras = ["hub"], specifier = ">=1.6.1.dev184162698" },
+    { name = "braindecode", extras = ["hub"], specifier = ">=1.6.1.dev184162698,<2" },
     { name = "exca", specifier = ">=0.5.10" },
+    { name = "mne", specifier = "<1.13" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "peft", specifier = ">=0.14.0" },
