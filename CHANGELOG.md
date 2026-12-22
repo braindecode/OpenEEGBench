@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `hub_revision` in `PretrainedBackbone` and `benchmark()` selects a commit of `hub_repo`.
+
+### Changed
+- The default backbones pin their weights, and braindecode 2 is excluded, so that results do not change with later releases or uploads. BENDR's weights changed on the Hub on 2026-12-22; the benchmark keeps the earlier ones. Cached results of the default backbones are computed again.
+
 ### Fixed
 - Fix degenerate MSE loss on regression datasets (e.g. `seed_vig`): the scalar-per-window target has shape `(B,)` while the model output is `(B, 1)`, so `MSELoss` silently broadcast `(B, 1)` against `(B,)` to `(B, B)` and trained against `2 * cov(pred, target)` added to the true error — actively penalising prediction/target correlation. The SGD regression path (`Training`) now aligns the target's trailing dimension to the output before the loss. Classification and ridge probing were unaffected ([#42](https://github.com/braindecode/OpenEEGBench/issues/42)).
 

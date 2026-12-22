@@ -220,6 +220,9 @@ class PretrainedBackbone(_BraindecodeBackbone):
     ----------
     hub_repo : str, optional
         HuggingFace Hub repo ID for pretrained weights, e.g. ``"braindecode/biot-pretrained-prest-16chs"``.
+    hub_revision : str, optional
+        Commit of ``hub_repo``. Without it, results change when the repository's
+        weights do.
     checkpoint_url : str, optional
         Direct URL for pretrained weights (e.g. a .bin or .safetensors file).
     checkpoint_path : str, optional
@@ -230,6 +233,7 @@ class PretrainedBackbone(_BraindecodeBackbone):
     kind: Literal["hf_hub"] = "hf_hub"
 
     hub_repo: str | None = None
+    hub_revision: str | None = None
     checkpoint_url: str | None = None
     checkpoint_path: str | None = None
 
@@ -258,6 +262,8 @@ class PretrainedBackbone(_BraindecodeBackbone):
                 "Exactly one of hub_repo, checkpoint_url, or checkpoint_path "
                 "must be provided."
             )
+        if self.hub_revision is not None and self.hub_repo is None:
+            raise ValueError("hub_revision needs hub_repo.")
         return self
 
     def load_pretrained(self, model) -> None:
@@ -272,7 +278,7 @@ class PretrainedBackbone(_BraindecodeBackbone):
         import torch
 
         if self.hub_repo is not None:
-            state_dict = self._load_from_hub(self.hub_repo)
+            state_dict = self._load_from_hub(self.hub_repo, self.hub_revision)
         elif self.checkpoint_url is not None:
             state_dict = torch.hub.load_state_dict_from_url(
                 self.checkpoint_url, progress=True
@@ -366,17 +372,21 @@ class PretrainedBackbone(_BraindecodeBackbone):
             )
 
     @staticmethod
-    def _load_from_hub(repo_id: str) -> dict:
+    def _load_from_hub(repo_id: str, revision: str | None = None) -> dict:
         import torch
         from huggingface_hub import hf_hub_download
 
         try:
-            path = hf_hub_download(repo_id=repo_id, filename="model.safetensors")
+            path = hf_hub_download(
+                repo_id=repo_id, filename="model.safetensors", revision=revision
+            )
             import safetensors.torch
 
             return safetensors.torch.load_file(path)
         except Exception:
-            path = hf_hub_download(repo_id=repo_id, filename="pytorch_model.bin")
+            path = hf_hub_download(
+                repo_id=repo_id, filename="pytorch_model.bin", revision=revision
+            )
             return torch.load(path, map_location="cpu", weights_only=False)
 
 

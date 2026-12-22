@@ -27,6 +27,7 @@ def benchmark(
     model_cls: type["nn.Module"] | str,
     *,
     hub_repo: str | None = None,
+    hub_revision: str | None = None,
     checkpoint_url: str | None = None,
     checkpoint_path: str | None = None,
     model_kwargs: dict[str, Any] | None = None,
@@ -56,6 +57,8 @@ def benchmark(
         e.g. ``"braindecode.models.BIOT"``.
     hub_repo : str, optional
         HuggingFace Hub repo ID for pretrained weights.
+    hub_revision : str, optional
+        Commit of ``hub_repo``, so that later uploads do not change your results.
     checkpoint_url : str, optional
         Direct URL to pretrained weights.
     checkpoint_path : str, optional
@@ -154,6 +157,7 @@ def benchmark(
     backbone_kwargs = dict(
         model_cls=model_cls,
         hub_repo=hub_repo,
+        hub_revision=hub_revision,
         checkpoint_url=checkpoint_url,
         checkpoint_path=checkpoint_path,
         model_kwargs=model_kwargs or {},

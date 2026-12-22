@@ -2127,7 +2127,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "benchopt", marker = "extra == 'benchopt'", specifier = ">=1.9" },
-    { name = "braindecode", extras = ["hub"], specifier = ">=1.6.1.dev184162698" },
+    { name = "braindecode", extras = ["hub"], specifier = ">=1.6.1.dev184162698,<2" },
     { name = "exca", specifier = ">=0.5.10" },
     { name = "numpy" },
     { name = "pandas" },

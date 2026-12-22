@@ -126,3 +126,37 @@ def test_scratch_backbone_with_full_finetune_accepted():
     )
     assert exp.backbone.kind == "scratch"
     assert exp.finetuning.kind == "full"
+
+
+# Four values of the features each backbone gives for the input below, computed with
+# braindecode 1.6.1.dev184162698 (uv.lock) and the pinned weights.
+REFERENCE_FEATURES = {
+    "biot": (-2.549550, 1.867551, 1.233706, -1.399710),
+    "labram": (-6.514671, 6.370618, 2.317064, 4.419650),
+    "bendr": (0.105912, -0.168913, 0.092131, -0.168206),
+    "cbramod": (-0.017715, 0.053233, 0.046417, 0.058719),
+    "signal_jepa": (0.069436, -0.035746, -0.150297, -0.053626),
+    "reve": (0.191006, 1.748457, 0.807264, -0.368516),
+    "eegpt": (1.043148, 0.646445, -0.120836, 1.219195),
+}
+
+
+@pytest.mark.parametrize("factory", ALL_BACKBONES.values(), ids=lambda f: f.__name__)
+def test_backbone_features_do_not_change(factory, chs_info):
+    """New versions of braindecode or of the weights must not change the results."""
+    torch.manual_seed(0)  # LaBraM's temporal embedding is not in its checkpoint
+    _, model = _build(factory, chs_info)
+    model.final_layer = torch.nn.Identity()
+    x = torch.randn(
+        2, N_CHANS, N_TIMES, generator=torch.Generator().manual_seed(1)
+    )
+    with torch.no_grad():
+        features = model.eval()(x).flatten()
+    picks = features[torch.linspace(0, features.numel() - 1, 4).long()]
+    expected = torch.tensor(REFERENCE_FEATURES[factory.__name__])
+    torch.testing.assert_close(picks, expected, atol=1e-4, rtol=1e-3)
+
+
+@pytest.mark.parametrize("factory", ALL_BACKBONES.values(), ids=lambda f: f.__name__)
+def test_default_backbones_pin_their_weights(factory):
+    assert len(factory().hub_revision) == 40

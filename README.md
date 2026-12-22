@@ -71,6 +71,7 @@ Your model only needs to:
 |-----------|----------|-------------|
 | `model_cls` | Yes | Dotted import path to your model class |
 | `hub_repo` | One of three | HuggingFace Hub repo ID for weights |
+| `hub_revision` | No | Commit of `hub_repo`, so that later uploads do not change your results |
 | `checkpoint_url` | One of three | URL to pretrained weights |
 | `checkpoint_path` | One of three | Local path to pretrained weights |
 | `peft_target_modules` | For PEFT | Module names to adapt (e.g. `["to_q", "to_k", "to_v"]`) |
