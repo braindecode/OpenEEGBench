@@ -1,5 +1,6 @@
 """Test that all default configs instantiate and pass pydantic validation."""
 
+import pandas as pd
 import pytest
 
 from open_eeg_bench.default_configs.backbones import ALL_BACKBONES
@@ -81,6 +82,27 @@ def test_predefined_splitter_no_val_source_rejected():
             train_values=[True],
             test_values=[False],
         )
+
+
+def test_predefined_splitter_val_size_returns_dataset_indices():
+    """The split must not depend on where the training rows are in the dataset."""
+    metadata = pd.DataFrame(
+        [("eval", f"e{i // 10}") for i in range(30)]
+        + [("train", f"t{i // 10}") for i in range(100)],
+        columns=["split", "subject"],
+    )
+    splitter = PredefinedSplitter(
+        metadata_key="split",
+        train_values=["train"],
+        val_size=0.2,
+        test_values=["eval"],
+    )
+    train, val, test = splitter.split(list(range(len(metadata))), metadata)
+
+    assert sorted([*train.indices, *val.indices]) == list(range(30, 130))
+    assert list(test.indices) == list(range(30))
+    subjects = metadata["subject"]
+    assert not set(subjects[train.indices]) & set(subjects[val.indices])
 
 
 def test_full_finetune_with_original_head_accepted():

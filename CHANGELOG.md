@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Fix degenerate MSE loss on regression datasets (e.g. `seed_vig`): the scalar-per-window target has shape `(B,)` while the model output is `(B, 1)`, so `MSELoss` silently broadcast `(B, 1)` against `(B,)` to `(B, B)` and trained against `2 * cov(pred, target)` added to the true error — actively penalising prediction/target correlation. The SGD regression path (`Training`) now aligns the target's trailing dimension to the output before the loss. Classification and ridge probing were unaffected ([#42](https://github.com/braindecode/OpenEEGBench/issues/42)).
+- Fix `PredefinedSplitter` with `val_size`: the positions returned by `GroupShuffleSplit` were used as dataset indices, so test windows could enter the training and validation sets unless the training rows came first ([#48](https://github.com/braindecode/OpenEEGBench/issues/48)).
 
 ## [0.6.0] - 2026-06-02
 

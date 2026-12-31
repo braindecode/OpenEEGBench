@@ -71,9 +71,12 @@ class PredefinedSplitter(BaseModel):
                 test_size=self.val_size,
                 random_state=12,
             )
-            train_idx, val_idx = next(
+            # gss returns positions within all_train_idx, not dataset indices
+            train_pos, val_pos = next(
                 gss.split(all_train_idx, groups=subjects[all_train_idx])
             )
+            train_idx = [all_train_idx[i] for i in train_pos]
+            val_idx = [all_train_idx[i] for i in val_pos]
 
         return (
             Subset(dataset, train_idx),
